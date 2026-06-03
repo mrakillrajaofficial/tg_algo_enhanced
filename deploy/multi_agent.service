@@ -1,0 +1,15 @@
+[Unit]
+Description=TG Algo Multi-Agent Orchestrator
+After=network.target
+
+[Service]
+User=akill-sud
+WorkingDirectory=/home/akill-sud/Music/tg_algo-main
+Environment=PYTHONUNBUFFERED=1
+Environment=LOG_DIR=/home/akill-sud/Music/tg_algo-main/logs
+ExecStart=/home/akill-sud/anaconda3/bin/conda run -n tg_algo --no-capture-output python multi_agent_orchestrator.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

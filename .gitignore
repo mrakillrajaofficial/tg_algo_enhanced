@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+logs/
+data/session.json
+
+.env
+.venv/
+venv/
+
+models/backups/
+reports/
+
+.DS_Store
