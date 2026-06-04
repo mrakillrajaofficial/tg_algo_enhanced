@@ -595,22 +595,6 @@ class MultiAgentTradingSystem:
             log.info(f"[Gate] {final_conf:.2%} < {min_confidence:.2%} — skip")
             return
 
-        allowed_signals = getattr(settings, "LIVE_TRADE_SIGNALS", None)
-        if allowed_signals and final_signal.value.upper() not in allowed_signals:
-            log.info(
-                f"[LiveFilter] {final_signal.value} signal observed only; "
-                f"allowed live signals={sorted(allowed_signals)}"
-            )
-            return
-
-        allowed_assets = getattr(settings, "LIVE_TRADE_ASSETS", None)
-        if allowed_assets and not any(same_asset(self._current_asset, asset) for asset in allowed_assets):
-            log.info(
-                f"[LiveFilter] Asset {self._current_asset} observed only; "
-                f"allowed live assets={allowed_assets}"
-            )
-            return
-
         # Execute
         mode    = "ftt" if settings.TRADE_MODE in ("ftt", "both") else settings.TRADE_MODE
         success = await self.supervisor.safe_execute_trade(final_signal, final_conf, mode)

@@ -13,16 +13,6 @@ TRADE_AMOUNT  = float(os.getenv("TRADE_AMOUNT", "10"))
 TRADE_MODE    = os.getenv("TRADE_MODE", "ftt").lower()
 FTT_DURATION  = int(os.getenv("FTT_DURATION", "60"))
 ASSET_SCAN_INTERVAL = int(os.getenv("ASSET_SCAN_INTERVAL_SECONDS", "120"))
-LIVE_TRADE_ASSETS = [
-    asset.strip()
-    for asset in os.getenv("LIVE_TRADE_ASSETS", "EUR/USD OTC").split(",")
-    if asset.strip()
-]
-LIVE_TRADE_SIGNALS = {
-    signal.strip().upper()
-    for signal in os.getenv("LIVE_TRADE_SIGNALS", "SELL").split(",")
-    if signal.strip()
-}
 
 # ✓ FIX: Lowered from 0.62 → 0.50 to START TRADING ASAP during first 2 hours
 # Once system is profitable, raise gradually to 0.65+
@@ -48,6 +38,6 @@ TARGET_PROFIT_PER_TRADE_USD = float(os.getenv("TARGET_PROFIT_PER_TRADE_USD", "10
 # Soft cap for individual trade loss to encourage smaller losses
 MAX_TRADE_LOSS_USD = float(os.getenv("MAX_TRADE_LOSS_USD", "500.0"))
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "8709590457:AAEkRgWVajur5DemISlvC4fXyi807F14egk")
-TELEGRAM_CHAT_ID   = os.getenv("TELEGRAM_CHAT_ID", "+91 9444508978")
+TELEGRAM_CHAT_ID   = os.getenv("TELEGRAM_CHAT_ID", "1054045565")
 # When true, allow trades during training runs but enforce per-trade risk limits
 TRAINING_MODE = os.getenv("TRAINING_MODE", "false").lower() in ("1", "true", "yes")
