@@ -6,8 +6,8 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / '.env', override=True)
 
-EMAIL    = os.getenv("OLYMPTRADE_EMAIL", "")
-PASSWORD = os.getenv("OLYMPTRADE_PASSWORD", "")
+EMAIL    = os.getenv("OLYMPTRADE_EMAIL", "mrakillraja@gmail.com")
+PASSWORD = os.getenv("OLYMPTRADE_PASSWORD", "jANUAKILL@123")
 ASSET    = os.getenv("ASSET", "EUR/USD OTC")
 TRADE_AMOUNT  = float(os.getenv("TRADE_AMOUNT", "10"))
 TRADE_MODE    = os.getenv("TRADE_MODE", "ftt").lower()
@@ -47,7 +47,7 @@ MODEL_DIR                  = os.getenv("MODEL_DIR", "models")
 TARGET_PROFIT_PER_TRADE_USD = float(os.getenv("TARGET_PROFIT_PER_TRADE_USD", "100.0"))
 # Soft cap for individual trade loss to encourage smaller losses
 MAX_TRADE_LOSS_USD = float(os.getenv("MAX_TRADE_LOSS_USD", "500.0"))
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_CHAT_ID   = os.getenv("TELEGRAM_CHAT_ID", "")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "8709590457:AAEkRgWVajur5DemISlvC4fXyi807F14egk")
+TELEGRAM_CHAT_ID   = os.getenv("TELEGRAM_CHAT_ID", "+91 9444508978")
 # When true, allow trades during training runs but enforce per-trade risk limits
 TRAINING_MODE = os.getenv("TRAINING_MODE", "false").lower() in ("1", "true", "yes")
