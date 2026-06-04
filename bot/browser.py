@@ -244,10 +244,12 @@ class OlymtradeBot:
 
                 if not await self._open_asset_picker():
                     log.warning("Asset picker did not open")
+                    await self._screenshot("asset_picker_not_open")
 
                 search = await self._find_asset_search_input()
                 if not search:
                     log.warning("Asset search input not found")
+                    await self._screenshot("asset_search_input_not_found")
                     await asyncio.sleep(1.0)
                     continue
 
@@ -497,6 +499,78 @@ class OlymtradeBot:
             await self._safe_click(opener, timeout=1200)
             await asyncio.sleep(0.25)
             return bool(await self._find_asset_search_input() or await self._asset_picker_visible())
+
+        return await self._open_asset_picker_by_position()
+
+    async def _open_asset_picker_by_position(self) -> bool:
+        """Last-resort picker opener for headless deployments with unstable selectors."""
+        try:
+            opened = await self._page.evaluate(
+                """
+                () => {
+                    const isVisible = (el) => {
+                        const rect = el.getBoundingClientRect();
+                        const style = window.getComputedStyle(el);
+                        return rect.width > 8 &&
+                            rect.height > 8 &&
+                            style.visibility !== 'hidden' &&
+                            style.display !== 'none' &&
+                            style.pointerEvents !== 'none';
+                    };
+
+                    const scoreElement = (el) => {
+                        const rect = el.getBoundingClientRect();
+                        const text = [
+                            el.innerText || '',
+                            el.textContent || '',
+                            el.getAttribute('aria-label') || '',
+                            el.getAttribute('title') || '',
+                            el.getAttribute('data-test') || '',
+                            el.className || '',
+                        ].join(' ').toLowerCase();
+
+                        let score = 0;
+                        if (text.includes('/') || text.includes('otc')) score += 80;
+                        if (text.includes('asset') || text.includes('instrument') || text.includes('pair')) score += 60;
+                        if (text.includes('eur') || text.includes('usd') || text.includes('aud')) score += 25;
+                        if (rect.top < 180) score += 40;
+                        if (rect.left < 420) score += 25;
+                        if (rect.width > 40 && rect.width < 420) score += 10;
+                        return score;
+                    };
+
+                    const candidates = [...document.querySelectorAll(
+                        'button,[role="button"],[data-test],[class*="asset" i],[class*="instrument" i],[class*="symbol" i],[class*="pair" i],div,span'
+                    )].filter(isVisible).map((el) => ({ el, score: scoreElement(el) }))
+                        .filter((item) => item.score >= 80)
+                        .sort((a, b) => b.score - a.score);
+
+                    const target = candidates[0]?.el;
+                    if (!target) return false;
+
+                    target.scrollIntoView({ block: 'center', inline: 'center' });
+                    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+                    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+                    target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                    return true;
+                }
+                """
+            )
+            if opened:
+                await asyncio.sleep(0.35)
+                if await self._find_asset_search_input() or await self._asset_picker_visible():
+                    return True
+        except Exception:
+            pass
+
+        for x, y in ((80, 80), (150, 80), (240, 80), (330, 80), (120, 120), (240, 120)):
+            try:
+                await self._page.mouse.click(x, y)
+                await asyncio.sleep(0.25)
+                if await self._find_asset_search_input() or await self._asset_picker_visible():
+                    return True
+            except Exception:
+                continue
 
         return False
 
