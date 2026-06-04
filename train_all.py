@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from agents.agent5_prediction import PredictionAgent, FEATURE_NAMES
 from agents.agent2_rl         import RLFeedbackAgent
 from agents.agent6_knowledge  import KnowledgeBase
+from agents.agent_trade_backtracker import TradeBacktrackingAgent
 from core.logger import rotate_and_setup, get_logger
 from config import settings
 
@@ -44,10 +45,42 @@ def section(title: str):
     print(f"\n  ── {title} {'─'*(50-len(title))}")
 
 
+def print_asset_time_table(kb: KnowledgeBase, min_trades: int = 3):
+    report = kb.asset_time_report(min_trades=min_trades)
+    csv_path = kb.save_asset_time_report(min_trades=min_trades)
+    best_rows = report.get("best_by_hour", [])
+
+    print(f"  Full table saved      : {csv_path}")
+    print(f"  Minimum sample/hour   : {min_trades} finalized trades")
+
+    if not best_rows:
+        print("  Not enough finalized trades per hour yet.")
+        return
+
+    print(f"\n  {'Time':<13} {'Best asset':<18} {'Win%':>6} {'Trades':>7} {'W/L':>9} {'PnL':>10}  Use")
+    print(f"  {'-'*80}")
+    for row in best_rows:
+        win_rate = row.get("win_rate_pct", 0.0)
+        trades = row.get("trades", 0)
+        use = "TRADE" if win_rate >= 60 and trades >= min_trades else "WATCH"
+        wl = f"{row.get('wins', 0)}/{row.get('losses', 0)}"
+        print(
+            f"  {row.get('hour', ''):<13} "
+            f"{row.get('asset', '')[:18]:<18} "
+            f"{win_rate:>5.1f}% "
+            f"{trades:>7} "
+            f"{wl:>9} "
+            f"${row.get('pnl', 0.0):>+9.2f}  "
+            f"{use}"
+        )
+
+
 def main():
     print_header()
 
     kb     = KnowledgeBase()
+    journal_paths = kb.get_all_journal_paths()
+    combined_journal_path = kb.get_combined_journal_path()
     trades = kb.get_all_trades()
     n      = len(trades)
     perf   = kb.performance_report()
@@ -55,6 +88,11 @@ def main():
     # ── STATUS ──────────────────────────────────────────────────────
     section("CURRENT STATUS")
     print(f"  Total trades collected : {n}")
+    print(f"  Journal files loaded   : {len(journal_paths)}")
+    print(f"  Combined journal       : {combined_journal_path}")
+    if trades:
+        print(f"  Oldest trade           : {trades[0].get('timestamp', '')}")
+        print(f"  Latest trade           : {trades[-1].get('timestamp', '')}")
     print(f"  Stage                  : {get_stage(n)}")
 
     if n > 0:
@@ -78,6 +116,10 @@ def main():
                 wr = w / tot * 100
                 bar = "█" * int(wr / 5)
                 print(f"    {a:18s}: {wr:5.1f}% ({w}/{tot})  {bar}")
+
+    # ── ASSET / TIME SELECTION TABLE ────────────────────────────────
+    section("ASSET TIME TABLE")
+    print_asset_time_table(kb, min_trades=3)
 
     # ── ML TRAINING ──────────────────────────────────────────────────
     section("ML MODEL (XGBoost / LightGBM)")
@@ -118,8 +160,8 @@ def main():
 
     before_states = rl.q.total_states()
     print(f"  Q-table states (before) : {before_states}")
-    print(f"  Replaying journal...")
-    rl.replay_journal(kb.get_journal_path())
+    print(f"  Replaying full log history...")
+    rl.replay_journal(combined_journal_path)
     after_states = rl.q.total_states()
     print(f"  Q-table states (after)  : {after_states}  (+{after_states - before_states} new)")
 
@@ -131,6 +173,18 @@ def main():
             print(f"  ⏳ Q-table needs more visits — keep running paper mode")
         else:
             print(f"  ✅ Q-table has {experienced} reliable states")
+
+    # ── BACKTRACKING AGENT ──────────────────────────────────────────
+    section("BACKTRACKING AGENT")
+    backtracker = TradeBacktrackingAgent()
+    tracking_report = backtracker.build_report(save=True)
+    tracking_summary = tracking_report.get("summary", {})
+    tracking_model = tracking_report.get("tracking_model", {})
+    print(f"  Tracked trades      : {tracking_summary.get('total_trades', 0)}")
+    print(f"  Finalized trades    : {tracking_summary.get('finalized_trades', 0)}")
+    print(f"  Tracking win rate   : {tracking_summary.get('win_rate_pct', 0):.1f}%")
+    print(f"  Report saved        : {backtracker.report_path}")
+    print(f"  RL tracking model   : {tracking_model.get('states', 0)} states → {tracking_model.get('model_path')}")
 
     # ── WHAT TO DO NEXT ──────────────────────────────────────────────
     section("NEXT STEPS")

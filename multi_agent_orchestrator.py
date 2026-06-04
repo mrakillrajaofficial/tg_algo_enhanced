@@ -34,6 +34,8 @@ from agents.agent_rl_learning import RLFeedbackAgent
 from agents.agent_pipeline_supervisor import PipelineSupervisorAgent
 from agents.agent_regime_detector import RegimeDetector
 from agents.agent_asset_selector import AssetSelectorAgent
+from agents.agent_trade_backtracker import TradeBacktrackingAgent
+from agents.asset_names import same_asset
 
 def _rotate_daily_log(log_path: str):
     if not os.path.exists(log_path):
@@ -83,6 +85,7 @@ class MultiAgentTradingSystem:
         self.agent1     = MultiTimeframeAgent(settings.ASSET)
         self.agent2     = RLFeedbackAgent(settings.MODEL_DIR)
         self.regime     = RegimeDetector()
+        self.backtracker = TradeBacktrackingAgent()
         self.supervisor = PipelineSupervisorAgent(
             self.bot, self.risk, self.agent1, self.agent2,
             asset_selector=self.asset_selector,
@@ -177,6 +180,46 @@ class MultiAgentTradingSystem:
             return float(b.get_closes()[-1])
         return 1.1000
 
+    async def _get_price_for_trade_asset(self, trade: dict, fallback_price: float) -> float:
+        """
+        Resolve an active trade against the asset it was opened on.
+        The visible chart may have changed after entry, so using the current
+        chart price can mark the opposite broker result.
+        """
+        trade_asset = trade.get("asset") or self._current_asset
+        if same_asset(trade_asset, self._current_asset):
+            return fallback_price or trade.get("entry_price") or 0.0
+
+        previous_asset = self._current_asset
+        try:
+            log.info(f"[Resolver] Switching to {trade_asset} to resolve trade opened on that asset")
+            if await self.bot.select_asset(trade_asset):
+                await asyncio.sleep(0.5)
+                trade_price = await self.bot.get_current_price()
+                if trade_price and trade_price > 0:
+                    return trade_price
+        except Exception as e:
+            log.warning(f"[Resolver] Could not read {trade_asset} price from browser: {e}")
+        finally:
+            if previous_asset and not same_asset(previous_asset, trade_asset):
+                try:
+                    await self.bot.select_asset(previous_asset)
+                except Exception as e:
+                    log.warning(f"[Resolver] Could not restore active asset {previous_asset}: {e}")
+
+        try:
+            from data.fetcher import fetch_candles
+            df = fetch_candles(trade_asset, "M1", n=5)
+            if not df.empty:
+                price = float(df["close"].iloc[-1])
+                log.warning(f"[Resolver] Browser price unavailable for {trade_asset}; using data feed price={price:.5f}")
+                return price
+        except Exception as e:
+            log.warning(f"[Resolver] Data feed fallback failed for {trade_asset}: {e}")
+
+        log.warning(f"[Resolver] Falling back to entry price for unresolved {trade_asset} trade")
+        return trade.get("entry_price") or fallback_price or 0.0
+
     # ── Setup ────────────────────────────────────────────────────
     async def setup(self) -> bool:
         log.info("═" * 70)
@@ -185,7 +228,14 @@ class MultiAgentTradingSystem:
         log.info(f"  Confidence gate: {settings.CONFIDENCE_THRESHOLD:.0%}")
         log.info("═" * 70)
 
-        self.agent2.learn_from_logs(self.risk.journal_path)
+        try:
+            from agents.agent6_knowledge import KnowledgeBase
+            self.agent2.learn_from_logs(KnowledgeBase().get_combined_journal_path())
+            self.backtracker.build_report(save=True)
+            log.info("[Setup] Backtracking agent replayed full trade history")
+        except Exception as e:
+            log.warning(f"[Setup] Backtracking replay failed, using active journal only: {e}")
+            self.agent2.learn_from_logs(self.risk.journal_path)
         # Backup existing Q-table on startup to preserve previous policy
         try:
             qpath = Path(self.agent2.qtable_path)
@@ -266,7 +316,13 @@ class MultiAgentTradingSystem:
         while True:
             try:
                 # Replay log to seed RL learning
-                self.agent2.learn_from_logs(self.risk.journal_path)
+                try:
+                    from agents.agent6_knowledge import KnowledgeBase
+                    self.agent2.learn_from_logs(KnowledgeBase().get_combined_journal_path())
+                    self.backtracker.build_report(save=True)
+                except Exception as e:
+                    log.warning(f"[DailyTrain] full-history replay failed, using active journal only: {e}")
+                    self.agent2.learn_from_logs(self.risk.journal_path)
                 # Ensure Q-table persisted
                 self.agent2.q.save(self.agent2.qtable_path)
                 log.info("[DailyTrain] RL replayed journal and Q-table saved")
@@ -293,6 +349,9 @@ class MultiAgentTradingSystem:
             entry = t.get('entry_price')
             if entry is None:
                 still.append(t); continue
+            if not same_asset(t.get("asset", self._current_asset), self._current_asset):
+                still.append(t)
+                continue
             direction = t.get('signal')
             amount = float(t.get('amount', settings.TRADE_AMOUNT))
             # approximate PnL if we were to close now (binary payout model)
@@ -305,6 +364,7 @@ class MultiAgentTradingSystem:
                 log.info(f"[TP] Early close {direction} entry={entry:.5f} now={current_price:.5f} PnL=${potential_pnl:+.2f}")
                 self.risk.update_pnl_and_journal(t['timestamp'], 'WIN', potential_pnl)
                 self.agent2.update_after_result('WIN', potential_pnl)
+                self.backtracker.observe_close(t, 'WIN', potential_pnl, current_price, reason="take_profit")
                 self.supervisor.record_outcome(True)
                 self._total += 1
                 self._wins += 1
@@ -315,6 +375,7 @@ class MultiAgentTradingSystem:
                 log.info(f"[SL] Early close {direction} entry={entry:.5f} now={current_price:.5f} PnL=${potential_pnl:+.2f}")
                 self.risk.update_pnl_and_journal(t['timestamp'], 'LOSS', potential_pnl)
                 self.agent2.update_after_result('LOSS', potential_pnl)
+                self.backtracker.observe_close(t, 'LOSS', potential_pnl, current_price, reason="stop_loss")
                 self.supervisor.record_outcome(False)
                 self._total += 1
                 continue
@@ -534,6 +595,22 @@ class MultiAgentTradingSystem:
             log.info(f"[Gate] {final_conf:.2%} < {min_confidence:.2%} — skip")
             return
 
+        allowed_signals = getattr(settings, "LIVE_TRADE_SIGNALS", None)
+        if allowed_signals and final_signal.value.upper() not in allowed_signals:
+            log.info(
+                f"[LiveFilter] {final_signal.value} signal observed only; "
+                f"allowed live signals={sorted(allowed_signals)}"
+            )
+            return
+
+        allowed_assets = getattr(settings, "LIVE_TRADE_ASSETS", None)
+        if allowed_assets and not any(same_asset(self._current_asset, asset) for asset in allowed_assets):
+            log.info(
+                f"[LiveFilter] Asset {self._current_asset} observed only; "
+                f"allowed live assets={allowed_assets}"
+            )
+            return
+
         # Execute
         mode    = "ftt" if settings.TRADE_MODE in ("ftt", "both") else settings.TRADE_MODE
         success = await self.supervisor.safe_execute_trade(final_signal, final_conf, mode)
@@ -560,6 +637,7 @@ class MultiAgentTradingSystem:
             self.active_trades.append({
                 "timestamp":   ts,
                 "placed_at":   datetime.now(),
+                "asset":       self._current_asset,
                 "entry_price": current_price,
                 "signal":      final_signal.value,
                 "amount":      settings.TRADE_AMOUNT,
@@ -567,6 +645,7 @@ class MultiAgentTradingSystem:
                 "state_key":   state_key,
                 "action":      rl_action,
             })
+            self.backtracker.observe_open(self.active_trades[-1])
             log.info(f"FTT tracked | entry={current_price:.5f} | {final_signal.value}")
 
     def _calculate_quality_penalty(self, state_key: str) -> float:
@@ -615,7 +694,7 @@ class MultiAgentTradingSystem:
         for t in self.active_trades:
             if (now - t["placed_at"]).total_seconds() < t["duration"]:
                 still.append(t); continue
-            exit_p = price or t["entry_price"]
+            exit_p = await self._get_price_for_trade_asset(t, price)
             win = ((t["signal"] == "BUY"  and exit_p > t["entry_price"]) or
                    (t["signal"] == "SELL" and exit_p < t["entry_price"]))
             result = "WIN" if win else "LOSS"
@@ -623,6 +702,7 @@ class MultiAgentTradingSystem:
             log.info(f"🏆 {t['signal']} {t['entry_price']:.5f}→{exit_p:.5f} "
                      f"{result} PnL=${pnl:+.2f}")
             self.risk.update_pnl_and_journal(t["timestamp"], result, pnl)
+            self.backtracker.observe_close(t, result, pnl, exit_p, reason="duration")
             
             # ✓ FIX: Calculate quality penalty and pass to RL update
             quality_penalty = self._calculate_quality_penalty(t.get("state_key", ""))

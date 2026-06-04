@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from agents.agent2_rl        import RLFeedbackAgent
 from agents.agent6_knowledge import KnowledgeBase
+from agents.agent_trade_backtracker import TradeBacktrackingAgent
 from core.logger import rotate_and_setup, get_logger
 from config import settings
 
@@ -19,20 +20,25 @@ def main():
     rl  = RLFeedbackAgent()
 
     trades = kb.get_all_trades()
-    journal_path = kb.get_journal_path()
+    journal_path = kb.get_combined_journal_path()
 
     print(f"\n{'='*50}")
     print(f"  RL Q-TABLE TRAINING — FTT Agentic System")
     print(f"{'='*50}")
-    print(f"  Total trades in journal : {len(trades)}")
+    print(f"  Total trades in all logs: {len(trades)}")
 
     if len(trades) < 5:
         print(f"\n  ❌ Need at least 5 trades. Run paper mode first.")
         return
 
     # Replay journal to populate Q-table
-    print(f"\n  Replaying journal into Q-table...")
+    print(f"\n  Replaying full log history into Q-table...")
     rl.replay_journal(journal_path)
+
+    backtracker = TradeBacktrackingAgent()
+    tracking_report = backtracker.build_report(save=True)
+    tracking_summary = tracking_report.get("summary", {})
+    tracking_model = tracking_report.get("tracking_model", {})
 
     states = rl.q.total_states()
     print(f"  Q-table states learned  : {states}")
@@ -59,6 +65,8 @@ def main():
     losses = [t for t in trades if not t.get("win")]
     wr     = len(wins) / len(trades) * 100 if trades else 0
     print(f"\n  Win rate   : {wr:.1f}%  ({len(wins)}W / {len(losses)}L)")
+    print(f"  Backtracked trades : {tracking_summary.get('total_trades', 0)}")
+    print(f"  Tracking model     : {tracking_model.get('states', 0)} states → {tracking_model.get('model_path')}")
 
     # Analyze which states are profitable
     if states >= 3:

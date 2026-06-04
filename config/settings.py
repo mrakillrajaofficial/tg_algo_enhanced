@@ -13,6 +13,16 @@ TRADE_AMOUNT  = float(os.getenv("TRADE_AMOUNT", "10"))
 TRADE_MODE    = os.getenv("TRADE_MODE", "ftt").lower()
 FTT_DURATION  = int(os.getenv("FTT_DURATION", "60"))
 ASSET_SCAN_INTERVAL = int(os.getenv("ASSET_SCAN_INTERVAL_SECONDS", "120"))
+LIVE_TRADE_ASSETS = [
+    asset.strip()
+    for asset in os.getenv("LIVE_TRADE_ASSETS", "EUR/USD OTC").split(",")
+    if asset.strip()
+]
+LIVE_TRADE_SIGNALS = {
+    signal.strip().upper()
+    for signal in os.getenv("LIVE_TRADE_SIGNALS", "SELL").split(",")
+    if signal.strip()
+}
 
 # ✓ FIX: Lowered from 0.62 → 0.50 to START TRADING ASAP during first 2 hours
 # Once system is profitable, raise gradually to 0.65+

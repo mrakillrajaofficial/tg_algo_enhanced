@@ -189,6 +189,24 @@ class PipelineSupervisorAgent:
         from config import settings
 
         current_asset = normalize_asset_display_name(self._current_asset or settings.ASSET)
+        allowed_assets = [
+            normalize_asset_display_name(asset)
+            for asset in getattr(settings, "LIVE_TRADE_ASSETS", [])
+            if normalize_asset_display_name(asset)
+        ]
+        if allowed_assets:
+            target_asset = allowed_assets[0]
+            log.info(f"[Supervisor] Fixed live asset enabled: {target_asset}")
+            if not same_asset(current_asset, target_asset):
+                if await self._switch_to_asset(target_asset, 0.0):
+                    return target_asset
+                log.warning(f"[Supervisor] Fixed live asset {target_asset} unavailable; keeping {current_asset}")
+            elif hasattr(self.bot, "ensure_active_asset"):
+                if not await self.bot.ensure_active_asset(target_asset, timeout_s=self.ASSET_CHANGE_TIMEOUT_S):
+                    log.warning(f"[Supervisor] Fixed live asset {target_asset} not ready on chart")
+            self._current_asset = target_asset
+            return target_asset
+
         current_score = await self._score_asset(current_asset)
         payout = await self._get_payout(current_asset)
         best_asset = current_asset
@@ -324,6 +342,21 @@ class PipelineSupervisorAgent:
           • Circuit-breaker recording
         """
         from config import settings
+
+        allowed_signals = getattr(settings, "LIVE_TRADE_SIGNALS", None)
+        if allowed_signals and signal.value.upper() not in allowed_signals:
+            log.info(f"[Supervisor] Live signal filter blocked {signal.value}; allowed={sorted(allowed_signals)}")
+            return False
+
+        allowed_assets = [
+            normalize_asset_display_name(asset)
+            for asset in getattr(settings, "LIVE_TRADE_ASSETS", [])
+            if normalize_asset_display_name(asset)
+        ]
+        current_asset = normalize_asset_display_name(self._current_asset or self.a1.asset)
+        if allowed_assets and not any(same_asset(current_asset, asset) for asset in allowed_assets):
+            log.info(f"[Supervisor] Live asset filter blocked {current_asset}; allowed={allowed_assets}")
+            return False
 
         # Gate 1: Risk approval (fetch payout, estimate trade risk, pass training override)
         from config import settings

@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 log = logging.getLogger("data.fetcher")
+_yf_log = logging.getLogger("yfinance")
 
 try:
     import yfinance as yf
@@ -55,10 +56,26 @@ _SYMBOL_MAP = {
 # ── Cache: 5-second TTL so indicators see real movement ──────────
 _cache: Dict[str, tuple] = {}
 _CACHE_TTL = 5.0          # was 30 — this was the root cause of flat candles
+_yf_failures: Dict[str, float] = {}
+_YF_FAILURE_COOLDOWN = 60.0
 
 
 def _yf_symbol(asset: str) -> str:
     return _SYMBOL_MAP.get(asset, _SYMBOL_MAP.get(asset.upper(), asset + "=X"))
+
+
+def _fetch_yfinance_history(symbol: str, yf_period: str, yf_interval: str) -> pd.DataFrame:
+    """
+    yfinance logs "possibly delisted" at ERROR for temporary empty FX/OTC
+    responses. Keep that noise out of the app logs and let fetch_candles use
+    the existing synthetic fallback.
+    """
+    old_level = _yf_log.level
+    try:
+        _yf_log.setLevel(max(old_level, logging.CRITICAL))
+        return yf.Ticker(symbol).history(period=yf_period, interval=yf_interval)
+    finally:
+        _yf_log.setLevel(old_level)
 
 
 def _compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -112,17 +129,28 @@ def fetch_candles(asset: str, timeframe: str = "M1", n: int = 200) -> pd.DataFra
     yf_interval = _TF_TO_YF_INTERVAL.get(timeframe, "1m")
     yf_period   = _TF_TO_YF_PERIOD.get(yf_interval, "1d")
     symbol      = _yf_symbol(asset)
+    yf_key      = f"{symbol}_{yf_period}_{yf_interval}"
 
     if _YF_AVAILABLE:
         try:
-            raw = yf.Ticker(symbol).history(period=yf_period, interval=yf_interval)
-            if raw.empty:
+            failed_at = _yf_failures.get(yf_key, 0.0)
+            if failed_at and (time.time() - failed_at) < _YF_FAILURE_COOLDOWN:
                 raw = _synthetic(n)
             else:
-                raw = raw.rename(columns={
-                    "Open": "open", "High": "high",
-                    "Low": "low", "Close": "close", "Volume": "volume",
-                })[["open", "high", "low", "close", "volume"]].tail(n)
+                raw = _fetch_yfinance_history(symbol, yf_period, yf_interval)
+                if raw.empty:
+                    _yf_failures[yf_key] = time.time()
+                    log.warning(
+                        "No yfinance candles for %s (%s/%s) — using synthetic fallback",
+                        symbol, yf_period, yf_interval,
+                    )
+                    raw = _synthetic(n)
+                else:
+                    _yf_failures.pop(yf_key, None)
+                    raw = raw.rename(columns={
+                        "Open": "open", "High": "high",
+                        "Low": "low", "Close": "close", "Volume": "volume",
+                    })[["open", "high", "low", "close", "volume"]].tail(n)
         except Exception as e:
             log.error(f"yfinance error for {symbol}: {e}")
             raw = _synthetic(n)
