@@ -6,6 +6,8 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / '.env', override=True)
 
+DATA_DIR = os.getenv("DATA_DIR", "data")
+OLYMPTRADE_URL = os.getenv("OLYMPTRADE_URL", "https://olymptrade.com/platform")
 EMAIL    = os.getenv("OLYMPTRADE_EMAIL", "mrakillraja@gmail.com")
 PASSWORD = os.getenv("OLYMPTRADE_PASSWORD", "jANUAKILL@123")
 ASSET    = os.getenv("ASSET", "EUR/USD OTC")
@@ -26,6 +28,7 @@ MAX_DAILY_LOSS_USD = float(os.getenv("MAX_DAILY_LOSS_USD", "10"))
 STOP_LOSS_PCT      = float(os.getenv("STOP_LOSS_PCT", "0.02"))
 POLL_INTERVAL      = int(os.getenv("POLL_INTERVAL_SECONDS", "30"))
 HEADLESS           = os.getenv("HEADLESS", "true").lower() in ("1","true","yes")
+AUTO_ASSET_SWITCH  = os.getenv("AUTO_ASSET_SWITCH", "true").lower() in ("1", "true", "yes")
 LOG_DIR            = os.getenv("LOG_DIR",   "logs")
 LOG_DATE_FORMAT            = os.getenv("LOG_DATE_FORMAT", "%Y%m%d")
 LOG_ARCHIVE_DIR            = os.getenv("LOG_ARCHIVE_DIR", os.path.join(LOG_DIR, "archive"))
