@@ -6,8 +6,13 @@ After=network.target
 User=akill-sud
 WorkingDirectory=/home/akill-sud/Music/tg_algo-main
 Environment=PYTHONUNBUFFERED=1
+Environment=APP_DIR=/home/akill-sud/Music/tg_algo-main
+Environment="PYTHON_CMD=/home/akill-sud/anaconda3/bin/conda run -n tg_algo --no-capture-output python"
 Environment=LOG_DIR=/home/akill-sud/Music/tg_algo-main/logs
-ExecStart=/home/akill-sud/anaconda3/bin/conda run -n tg_algo --no-capture-output python multi_agent_orchestrator.py
+Environment=LOG_ARCHIVE_DIR=/home/akill-sud/Music/tg_algo-main/logs/archive
+Environment=JOURNAL_ARCHIVE_DIR=/home/akill-sud/Music/tg_algo-main/logs/archive
+Environment=MODEL_DIR=/home/akill-sud/Music/tg_algo-main/models
+ExecStart=/home/akill-sud/Music/tg_algo-main/start.sh
 Restart=always
 RestartSec=5
 

@@ -61,6 +61,7 @@ class RiskManager:
         self._trade_count: int  = 0
         self._daily_pnl:  float = 0.0
         self._halted:     bool  = False
+        self._halt_reason: str   = ""
         self.asset_stats: dict = {}
 
         # Load today's trades and historical asset stats from journal
@@ -111,6 +112,10 @@ class RiskManager:
         # Block if this trade would push us beyond the daily loss cap
         if (self._daily_pnl - est_loss) <= -abs(settings.MAX_DAILY_LOSS_USD):
             self._halted = True
+            self._halt_reason = (
+                f"Trade would breach daily loss cap: current ${self._daily_pnl:+.2f}, "
+                f"estimated loss ${est_loss:.2f}, cap ${abs(settings.MAX_DAILY_LOSS_USD):.2f}"
+            )
             return False, (f"Trade would breach daily loss cap: current ${self._daily_pnl:+.2f} "
                            f"- est_loss ${est_loss:.2f} ≤ -${abs(settings.MAX_DAILY_LOSS_USD):.2f}")
 
@@ -145,15 +150,21 @@ class RiskManager:
 
         if self._daily_pnl <= -abs(self.settings.MAX_DAILY_LOSS_USD):
             self._halted = True
+            self._halt_reason = (
+                f"Daily loss cap hit: P&L ${self._daily_pnl:+.2f}, "
+                f"cap ${abs(self.settings.MAX_DAILY_LOSS_USD):.2f}"
+            )
             log.warning(f"[Risk] Daily loss cap hit — halting. P&L=${self._daily_pnl:+.2f}")
 
     def status(self) -> dict:
+        self._check_day_rollover()
         return {
             "trade_count": self._trade_count,
             "max_trades":  self.settings.MAX_DAILY_TRADES,
             "daily_pnl":   self._daily_pnl,
             "trades_left": max(0, self.settings.MAX_DAILY_TRADES - self._trade_count),
             "halted":      self._halted,
+            "halt_reason": self._halt_reason,
         }
 
     # ── Internals ────────────────────────────────────────────────
@@ -259,6 +270,7 @@ class RiskManager:
             self._trade_count = 0
             self._daily_pnl = 0.0
             self._halted = False
+            self._halt_reason = ""
             log.info(f"[Risk] Cleared today's journal rows and reset risk state")
         except Exception as e:
             log.warning(f"[Risk] Failed to reset today's journal: {e}")
@@ -300,6 +312,7 @@ class RiskManager:
             self._trade_count = 0
             self._daily_pnl   = 0.0
             self._halted      = False
+            self._halt_reason = ""
             self._ensure_journal()
 
     def _archive_current_journal(self, day: str):
@@ -363,6 +376,10 @@ class RiskManager:
                      f"P&L=${self._daily_pnl:+.2f}")
             if self._daily_pnl <= -abs(self.settings.MAX_DAILY_LOSS_USD):
                 self._halted = True
+                self._halt_reason = (
+                    f"Daily loss cap already hit on startup: P&L ${self._daily_pnl:+.2f}, "
+                    f"cap ${abs(self.settings.MAX_DAILY_LOSS_USD):.2f}"
+                )
                 log.warning(f"[Risk] Daily loss cap already hit on startup — trading halted")
 
     def _load_asset_history(self):

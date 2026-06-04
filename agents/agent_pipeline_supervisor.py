@@ -134,7 +134,10 @@ class PipelineSupervisorAgent:
         # 2. Risk manager not halted?
         status = self.risk.status()
         if status.get("halted"):
-            reason = "Risk manager has halted trading"
+            detail = status.get("halt_reason") or (
+                f"daily P&L ${status.get('daily_pnl', 0.0):+.2f}"
+            )
+            reason = f"Risk manager has halted trading for today ({detail})"
             log.warning(f"[Supervisor] {reason}")
             return False, reason, False
 
