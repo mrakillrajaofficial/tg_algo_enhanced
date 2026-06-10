@@ -3,15 +3,25 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from datetime import datetime
+from pathlib import Path
 
 # Set style
 sns.set_style("darkgrid")
 plt.rcParams['figure.figsize'] = (16, 12)
 plt.rcParams['font.size'] = 9
 
-# Read the trade journal
-df = pd.read_csv('/home/akill-sud/Desktop/tg_algo_enhanced./tg_algo/logs/trade_journal.csv')
+# Read the trade journal (project-local logs)
+repo_root = Path(__file__).resolve().parent
+journal_path = repo_root / 'logs' / 'trade_journal.csv'
+if not journal_path.exists():
+    raise FileNotFoundError(f"Trade journal not found: {journal_path}")
+df = pd.read_csv(journal_path)
 df['timestamp'] = pd.to_datetime(df['timestamp'])
+# Ensure numeric columns are proper types
+for col in ('pnl', 'confidence', 'amount'):
+    if col in df.columns:
+        df[col] = pd.to_numeric(df[col], errors='coerce')
+        df[col] = df[col].fillna(0.0)
 
 # Create figure with subplots
 fig = plt.figure(figsize=(20, 14))
@@ -21,11 +31,14 @@ fig = plt.figure(figsize=(20, 14))
 # ════════════════════════════════════════════════════════════════════
 ax1 = plt.subplot(3, 4, 1)
 result_counts = df['result'].value_counts()
-colors = ['#ff6b6b', '#51cf66', '#ffd93d', '#999999']
-explode = (0.05, 0.05, 0.05, 0.05)
-ax1.pie(result_counts.values, labels=result_counts.index, autopct='%1.1f%%', 
-        colors=colors, explode=explode, startangle=90, textprops={'fontsize': 10, 'weight': 'bold'})
-ax1.set_title('Trade Result Distribution\n(259 Total Trades)', fontsize=12, weight='bold')
+# Ensure colors and explode match the number of slices
+default_colors = ['#ff6b6b', '#51cf66', '#ffd93d', '#999999']
+n = len(result_counts)
+colors = default_colors[:n] if n <= len(default_colors) else (default_colors * ((n // len(default_colors)) + 1))[:n]
+explode = [0.05] * n
+ax1.pie(result_counts.values, labels=result_counts.index, autopct='%1.1f%%',
+    colors=colors, explode=explode, startangle=90, textprops={'fontsize': 10, 'weight': 'bold'})
+ax1.set_title(f'Trade Result Distribution\n({len(df)} Total Trades)', fontsize=12, weight='bold')
 
 # ════════════════════════════════════════════════════════════════════
 # 2. WIN/LOSS COMPARISON BAR
@@ -39,23 +52,32 @@ win_loss_data = [
 bars = ax2.bar(['WINS', 'LOSSES'], win_loss_data, color=['#51cf66', '#ff6b6b'], width=0.6, edgecolor='black', linewidth=2)
 for bar in bars:
     height = bar.get_height()
+    pct = (height / len(settled_df) * 100) if len(settled_df) > 0 else 0.0
     ax2.text(bar.get_x() + bar.get_width()/2., height,
-            f'{int(height)}\n({height/len(settled_df)*100:.1f}%)',
+            f'{int(height)}\n({pct:.1f}%)',
             ha='center', va='bottom', fontsize=10, weight='bold')
 ax2.set_ylabel('Number of Trades', fontsize=11, weight='bold')
 ax2.set_title('Win vs Loss Distribution\n(Settled Trades Only)', fontsize=12, weight='bold')
-ax2.set_ylim(0, max(win_loss_data) * 1.15)
+max_count = max(win_loss_data) if win_loss_data else 0
+ax2.set_ylim(0, max(1, int(max_count * 1.15)))
 
 # ════════════════════════════════════════════════════════════════════
 # 3. P&L CUMULATIVE LINE
 # ════════════════════════════════════════════════════════════════════
 ax3 = plt.subplot(3, 4, 3)
 settled_sorted = settled_df.sort_values('timestamp').reset_index(drop=True)
-cumulative_pnl = settled_sorted['pnl'].cumsum()
-ax3.plot(cumulative_pnl.index, cumulative_pnl.values, marker='o', linewidth=2.5, 
-         markersize=4, color='#4dabf7', label='Cumulative P&L')
-ax3.axhline(y=0, color='red', linestyle='--', linewidth=2, alpha=0.7)
-ax3.fill_between(cumulative_pnl.index, cumulative_pnl.values, 0, alpha=0.2, color='#4dabf7')
+# Ensure pnl is numeric and replace NaN with 0
+if 'pnl' in settled_sorted.columns:
+    settled_sorted['pnl'] = pd.to_numeric(settled_sorted['pnl'], errors='coerce').fillna(0.0)
+cumulative_pnl = settled_sorted['pnl'].cumsum() if not settled_sorted.empty else pd.Series([], dtype=float)
+if not cumulative_pnl.empty:
+    x = np.arange(len(cumulative_pnl))
+    y = cumulative_pnl.astype(float).values
+    ax3.plot(x, y, marker='o', linewidth=2.5, markersize=4, color='#4dabf7', label='Cumulative P&L')
+    ax3.axhline(y=0, color='red', linestyle='--', linewidth=2, alpha=0.7)
+    ax3.fill_between(x, y, 0, alpha=0.2, color='#4dabf7')
+else:
+    ax3.text(0.5, 0.5, 'No settled trades to plot', transform=ax3.transAxes, ha='center', va='center')
 ax3.set_xlabel('Trade Number', fontsize=11, weight='bold')
 ax3.set_ylabel('Cumulative P&L ($)', fontsize=11, weight='bold')
 ax3.set_title('Cumulative P&L Over Time\n(77 Settled Trades)', fontsize=12, weight='bold')
@@ -66,8 +88,8 @@ ax3.legend()
 # 4. AVG WIN vs AVG LOSS
 # ════════════════════════════════════════════════════════════════════
 ax4 = plt.subplot(3, 4, 4)
-avg_win = settled_df[settled_df['result'] == 'WIN']['pnl'].mean()
-avg_loss = settled_df[settled_df['result'] == 'LOSS']['pnl'].mean()
+avg_win = settled_df[settled_df['result'] == 'WIN']['pnl'].mean() if not settled_df[settled_df['result'] == 'WIN'].empty else 0.0
+avg_loss = settled_df[settled_df['result'] == 'LOSS']['pnl'].mean() if not settled_df[settled_df['result'] == 'LOSS'].empty else 0.0
 bars = ax4.bar(['Avg Win', 'Avg Loss'], [avg_win, avg_loss], 
               color=['#51cf66', '#ff6b6b'], width=0.5, edgecolor='black', linewidth=2)
 for bar in bars:
@@ -127,12 +149,10 @@ ax6.set_ylim(0, max(execution_data) * 1.15)
 # 7. CONFIDENCE DISTRIBUTION BY RESULT
 # ════════════════════════════════════════════════════════════════════
 ax7 = plt.subplot(3, 4, 7)
-confidence_data = [
-    df[df['result'] == 'WIN']['confidence'].values,
-    df[df['result'] == 'LOSS']['confidence'].values,
-    df[df['result'] == 'FAILED']['confidence'].values,
-    df[df['result'] == 'PENDING']['confidence'].values
-]
+confidence_data = []
+for label in ['WIN', 'LOSS', 'FAILED', 'PENDING']:
+    vals = df[df['result'] == label]['confidence'].values
+    confidence_data.append(vals if len(vals) > 0 else np.array([np.nan]))
 bp = ax7.boxplot(confidence_data, labels=['WIN', 'LOSS', 'FAILED', 'PENDING'],
                  patch_artist=True, widths=0.6)
 for patch, color in zip(bp['boxes'], ['#51cf66', '#ff6b6b', '#ff6b6b', '#ffd93d']):
@@ -193,10 +213,11 @@ ax10.grid(True, alpha=0.3)
 ax11 = plt.subplot(3, 4, 11)
 ax11.axis('off')
 
-total_pnl = settled_df['pnl'].sum()
-win_rate = len(settled_df[settled_df['result'] == 'WIN']) / len(settled_df) * 100
-profit_factor = abs(settled_df[settled_df['result'] == 'WIN']['pnl'].mean() / 
-                   settled_df[settled_df['result'] == 'LOSS']['pnl'].mean())
+total_pnl = settled_df['pnl'].sum() if 'pnl' in settled_df.columns else 0.0
+win_rate = (len(settled_df[settled_df['result'] == 'WIN']) / len(settled_df) * 100) if len(settled_df) > 0 else 0.0
+win_mean = settled_df[settled_df['result'] == 'WIN']['pnl'].mean() if not settled_df[settled_df['result'] == 'WIN'].empty else 0.0
+loss_mean = settled_df[settled_df['result'] == 'LOSS']['pnl'].mean() if not settled_df[settled_df['result'] == 'LOSS'].empty else 1.0
+profit_factor = abs(win_mean / loss_mean) if loss_mean != 0 else float('inf')
 
 metrics_text = f"""
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -242,7 +263,8 @@ for autotext in autotexts:
 ax12.set_title('Execution Status Distribution', fontsize=12, weight='bold')
 
 plt.tight_layout()
-plt.savefig('/home/akill-sud/Desktop/tg_algo_enhanced./tg_algo/trade_analysis_graphs.png', dpi=300, bbox_inches='tight')
+out_path = repo_root / 'logs' / 'trade_analysis_graphs.png'
+plt.savefig(out_path, dpi=300, bbox_inches='tight')
 print("✓ Graph saved: trade_analysis_graphs.png")
 print("\n" + "="*70)
 print("TRADE PERFORMANCE ANALYSIS - VISUAL REPORT GENERATED")

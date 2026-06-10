@@ -514,9 +514,9 @@ class MultiAgentTradingSystem:
         consensus = self._calculate_consensus_score(tf_state, final_signal.value)
         log.info(f"[StateQuality] Consensus ratio={consensus:.1%} (votes aligned for {final_signal.value})")
         
-        # ✓ FIX: Reject trades with low consensus (<50%)
-        if consensus < 0.50:
-            log.warning(f"[StateFilter] Consensus {consensus:.1%} < 50% threshold → SKIP")
+        # ✓ FIX: Reject trades with low consensus (configurable)
+        if consensus < getattr(settings, 'CONSENSUS_THRESHOLD', 0.50):
+            log.warning(f"[StateFilter] Consensus {consensus:.1%} < {getattr(settings, 'CONSENSUS_THRESHOLD', 0.50):.0%} threshold → SKIP")
             return
         
         if settings.RL_USE_IN_LIVE_TRADING:
@@ -582,12 +582,26 @@ class MultiAgentTradingSystem:
                 elif final_signal == Signal.SELL and downtrend_strength > 0.4 and momentum < 0:
                     final_conf = min(0.99, final_conf + 0.05)
                     log.info(f"[PrevCandles] SELL confirmed by downtrend pattern → +5% conf")
+                # If previous-candles analysis weakens the signal, treat as a SKIP
                 elif final_signal == Signal.BUY and downtrend_strength > 0.5:
-                    final_conf = max(0.35, final_conf - 0.08)
-                    log.info(f"[PrevCandles] BUY weakened by downtrend pattern → -8% conf")
+                    log.info(f"[PrevCandles] BUY weakened by downtrend pattern → SKIP")
+                    return
                 elif final_signal == Signal.SELL and uptrend_strength > 0.5:
-                    final_conf = max(0.35, final_conf - 0.08)
-                    log.info(f"[PrevCandles] SELL weakened by uptrend pattern → -8% conf")
+                    log.info(f"[PrevCandles] SELL weakened by uptrend pattern → SKIP")
+                    return
+
+                # Momentum check on last 3 closes: avoid SELL into rising ticks and BUY into falling ticks
+                try:
+                    recent_closes = list(closes[-3:]) if len(closes) >= 3 else []
+                    if len(recent_closes) == 3:
+                        if final_signal == Signal.SELL and recent_closes[0] < recent_closes[1] < recent_closes[2]:
+                            log.info("[Momentum] Last 3 ticks rising → SELL skipped")
+                            return
+                        if final_signal == Signal.BUY and recent_closes[0] > recent_closes[1] > recent_closes[2]:
+                            log.info("[Momentum] Last 3 ticks falling → BUY skipped")
+                            return
+                except Exception:
+                    pass
 
         # ✓ FIX: MUCH lower confidence gate for startup (was 0.55)
         min_confidence = max(settings.CONFIDENCE_THRESHOLD, 0.40)  # Lower floor for startup

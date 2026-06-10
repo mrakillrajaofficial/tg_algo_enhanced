@@ -18,7 +18,9 @@ ASSET_SCAN_INTERVAL = int(os.getenv("ASSET_SCAN_INTERVAL_SECONDS", "120"))
 
 # ✓ FIX: Lowered from 0.62 → 0.50 to START TRADING ASAP during first 2 hours
 # Once system is profitable, raise gradually to 0.65+
-CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.50"))
+CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.66"))
+# Minimum consensus ratio required to place a live trade (e.g., 0.66 = 4/6 or 2/3)
+CONSENSUS_THRESHOLD = float(os.getenv("CONSENSUS_THRESHOLD", "0.66"))
 MODEL_TYPE           = os.getenv("MODEL_TYPE", "ensemble")
 LOOKBACK_CANDLES     = int(os.getenv("LOOKBACK_CANDLES", "200"))
 CANDLE_TIMEFRAME     = os.getenv("CANDLE_TIMEFRAME", "M1")

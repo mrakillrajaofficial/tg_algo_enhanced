@@ -78,7 +78,7 @@ class StrategicFrameworkAgent:
 
     # Trade execution parameters
     HOLD_TIME_SECONDS = 300  # 5 minutes per trade
-    MIN_TIME_BETWEEN_TRADES = 30  # 30 seconds between trades
+    MIN_TIME_BETWEEN_TRADES = 60  # 60 seconds between trades (cooldown)
     
     def __init__(self):
         self.daily_stats = DailyTradeStats(date=datetime.now().strftime("%Y-%m-%d"))

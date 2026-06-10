@@ -18,6 +18,7 @@ import asyncio
 import logging
 import os
 import time
+from collections import deque
 from typing import Optional, Tuple
 
 try:
@@ -49,22 +50,19 @@ class CircuitBreaker:
         self.min_trades      = min_trades
         self.cooldown_s      = cooldown_s
         self._tripped_at: Optional[float] = None
-        self._wins  = 0
-        self._total = 0
+        # Use a rolling buffer of recent outcomes for a stable win-rate
+        self._window_size = max(1, min_trades)
+        self._outcomes = deque(maxlen=self._window_size)  # True=win, False=loss
 
     def record(self, win: bool):
-        self._total += 1
-        if win:
-            self._wins += 1
-        # Keep only last 20 trades in memory
-        if self._total > 20:
-            self._total = 20
-            if win:
-                self._wins = min(self._wins, 20)
+        """Record a trade outcome into the rolling window."""
+        self._outcomes.append(bool(win))
 
     @property
     def win_rate(self) -> float:
-        return self._wins / self._total if self._total else 1.0
+        if not self._outcomes:
+            return 1.0
+        return sum(1 for v in self._outcomes if v) / len(self._outcomes)
 
     def should_stop(self) -> Tuple[bool, str]:
         """Returns (True, reason) if trading should pause."""
@@ -76,9 +74,9 @@ class CircuitBreaker:
             else:
                 log.info("[CB] Cooldown complete — resetting circuit breaker")
                 self._tripped_at = None
-                self._wins = self._total = 0
+                self._outcomes.clear()
 
-        if self._total >= self.min_trades and self.win_rate < self.target:
+        if len(self._outcomes) >= self.min_trades and self.win_rate < self.target:
             self._tripped_at = time.time()
             return True, (f"Win-rate {self.win_rate:.0%} below target {self.target:.0%} "
                           f"— pausing {self.cooldown_s:.0f}s")
@@ -103,12 +101,17 @@ class PipelineSupervisorAgent:
         self.a1    = agent1
         self.a2    = agent2
         self.asset_selector = asset_selector
-        self.cb    = CircuitBreaker(target_win_rate=0.90,
-                                    min_trades=5,
+        # Use realistic CB: 45% target over a 10-trade rolling window
+        self.cb    = CircuitBreaker(target_win_rate=0.45,
+                                    min_trades=10,
                                     cooldown_s=300.0)
         self.consecutive_failures = 0
         self.max_consecutive_failures = self.MAX_CONSECUTIVE_FAILURES
         self._current_asset: Optional[str] = None
+        # Trade placement guards
+        self._last_trade_placed_at: Optional[float] = None
+        self._pending_trade: bool = False
+        self._consecutive_losses: int = 0
 
     # ── Health Checks ────────────────────────────────────────────
 
@@ -347,6 +350,17 @@ class PipelineSupervisorAgent:
             log.info(f"[Supervisor] Risk blocked: {reason}")
             return False
 
+        # Gate: Do not place new trades if previous trade still pending
+        now = time.time()
+        if self._pending_trade:
+            log.info("[Supervisor] Skip: previous trade still pending")
+            return False
+        # Enforce 60s cooldown between placed trades
+        if self._last_trade_placed_at and (now - self._last_trade_placed_at) < 60:
+            remaining = int(60 - (now - self._last_trade_placed_at))
+            log.info(f"[Supervisor] Skip: cooldown {remaining}s remaining since last trade")
+            return False
+
         # Gate 2: Confidence minimum (hard floor)
         if confidence < settings.CONFIDENCE_THRESHOLD:
             log.info(f"[Supervisor] Confidence {confidence:.2%} < threshold — skip")
@@ -382,6 +396,9 @@ class PipelineSupervisorAgent:
 
                 if result:
                     log.info(f"[Supervisor] Trade placed successfully (attempt {attempt})")
+                    # Mark last placed time and set pending flag
+                    self._last_trade_placed_at = time.time()
+                    self._pending_trade = True
                     return True
 
                 log.warning(f"[Supervisor] Attempt {attempt} returned False")
@@ -418,6 +435,26 @@ class PipelineSupervisorAgent:
 
     def record_outcome(self, win: bool):
         """Update circuit breaker after a trade resolves."""
+        # Clear pending flag when any trade outcome is recorded
+        self._pending_trade = False
         self.cb.record(win)
         wr = self.cb.win_rate
-        log.info(f"[Supervisor] CB win-rate={wr:.0%} | total={self.cb._total}")
+        total = len(self.cb._outcomes) if hasattr(self.cb, '_outcomes') else 0
+        log.info(f"[Supervisor] CB win-rate={wr:.0%} | window={total}")
+        # Track consecutive losses and enforce hard stop after 3
+        if win:
+            self._consecutive_losses = 0
+        else:
+            self._consecutive_losses += 1
+            log.warning(f"[Supervisor] Consecutive losses: {self._consecutive_losses}")
+            if self._consecutive_losses >= 3:
+                try:
+                    self.risk._halted = True
+                    self.risk._halt_reason = "3 consecutive losses — session halted"
+                    log.warning("[Supervisor] 3 consecutive losses — halting trading for the session")
+                    try:
+                        send_telegram("[Supervisor] 3 consecutive losses — halting trading for the session")
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
